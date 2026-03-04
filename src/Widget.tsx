@@ -7,6 +7,7 @@ import {
   getPundits,
   getPunditPredictions,
 } from "./supabase";
+import { TEAM_CRESTS, PUNDIT_INFO } from "./data";
 
 type Tab = "predict" | "leaderboard" | "pundits";
 
@@ -21,152 +22,223 @@ interface WidgetConfig {
 function formatKickoff(iso: string): string {
   const d = new Date(iso);
   const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const h = d.getUTCHours().toString().padStart(2, "0");
-  const m = d.getUTCMinutes().toString().padStart(2, "0");
-  return `${days[d.getUTCDay()]} ${d.getUTCDate()}/${d.getUTCMonth() + 1} · ${h}:${m}`;
+  const h = d.getHours().toString().padStart(2, "0");
+  const m = d.getMinutes().toString().padStart(2, "0");
+  return `${days[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1} · ${h}:${m}`;
 }
 
 function Spinner() {
   return (
     <div class="pw-loading">
       <div class="pw-spinner" />
-      Loading...
+      Loading fixtures...
     </div>
   );
 }
 
-// --- Predict Tab ---
-function PredictView({
-  fixtures,
-  gw,
-  onGWChange,
+// --- Match Card (Predicts app replica) ---
+function MatchCard({
+  fixture,
+  punditPicks,
+  scores,
+  isLocked,
+  onAdjust,
+  onLock,
 }: {
-  fixtures: Fixture[];
-  gw: number;
-  onGWChange: (gw: number) => void;
+  fixture: Fixture;
+  punditPicks: PunditPrediction[];
+  scores: [number, number];
+  isLocked: boolean;
+  onAdjust: (side: 0 | 1, dir: 1 | -1) => void;
+  onLock: () => void;
 }) {
-  const [scores, setScores] = useState<Record<number, [number, number]>>({});
-  const [locked, setLocked] = useState<Set<number>>(new Set());
+  const [expanded, setExpanded] = useState(false);
+  const isFinished = fixture.status === "finished";
+  const isLive = fixture.status === "live";
+  const canPredict =
+    fixture.status === "scheduled" && new Date(fixture.kickoff) > new Date();
 
-  // Reset scores when fixtures change
-  useEffect(() => {
-    const init: Record<number, [number, number]> = {};
-    for (const f of fixtures) {
-      if (f.status === "finished" && f.home_goals != null && f.away_goals != null) {
-        init[f.id] = [f.home_goals, f.away_goals];
-      } else {
-        init[f.id] = [1, 1];
-      }
-    }
-    setScores(init);
-    setLocked(new Set());
-  }, [fixtures]);
+  const homeCrest = TEAM_CRESTS[fixture.home_team] || "";
+  const awayCrest = TEAM_CRESTS[fixture.away_team] || "";
 
-  const adjust = (fid: number, side: 0 | 1, dir: 1 | -1) => {
-    setScores((prev) => {
-      const cur = prev[fid] || [1, 1];
-      const copy: [number, number] = [...cur];
-      copy[side] = Math.max(0, copy[side] + dir);
-      return { ...prev, [fid]: copy };
-    });
-  };
-
-  const canPredict = (f: Fixture) =>
-    f.status === "scheduled" && new Date(f.kickoff) > new Date();
+  const showResult = isFinished && fixture.home_goals != null;
 
   return (
-    <div>
-      <div class="pw-header">
-        <div class="pw-header-title">⚽ Predictions</div>
-        <div class="pw-gw-nav">
-          <button
-            class="pw-gw-btn"
-            disabled={gw <= 1}
-            onClick={() => onGWChange(gw - 1)}
-          >
-            ‹
-          </button>
-          <span class="pw-gw-label">GW{gw}</span>
-          <button
-            class="pw-gw-btn"
-            disabled={gw >= 38}
-            onClick={() => onGWChange(gw + 1)}
-          >
-            ›
-          </button>
-        </div>
-      </div>
-      <div class="pw-body">
-        {fixtures.length === 0 ? (
-          <div class="pw-loading">No fixtures for this gameweek</div>
-        ) : (
-          fixtures.map((f) => {
-            const s = scores[f.id] || [0, 0];
-            const isFinished = f.status === "finished";
-            const isLive = f.status === "live";
-            const predictable = canPredict(f);
-            const isLocked = locked.has(f.id);
+    <div class="pw-match-card">
+      {/* Main card - clickable */}
+      <div
+        class={`pw-match-main ${expanded ? "pw-match-main-expanded" : ""}`}
+        onClick={() => punditPicks.length > 0 && setExpanded(!expanded)}
+        style={punditPicks.length > 0 ? "cursor: pointer;" : ""}
+      >
+        {/* Team badges + scores */}
+        <div class="pw-match-content">
+          {/* Home team */}
+          <div class="pw-team">
+            {homeCrest && (
+              <img src={homeCrest} alt={fixture.home_team} class="pw-team-crest" />
+            )}
+            <span class="pw-team-name">{fixture.home_team}</span>
+          </div>
 
-            return (
-              <div class="pw-fixture" key={f.id}>
-                <div class="pw-fixture-teams">
-                  <div class="pw-fixture-team">
-                    {f.home_team} v {f.away_team}
-                  </div>
-                  <div class="pw-fixture-meta">{formatKickoff(f.kickoff)}</div>
-                </div>
-
-                <div class="pw-fixture-score">
-                  {predictable && !isLocked && (
-                    <div class="pw-score-controls">
-                      <button class="pw-score-btn" onClick={() => adjust(f.id, 0, 1)}>+</button>
-                      <button class="pw-score-btn" onClick={() => adjust(f.id, 0, -1)}>−</button>
-                    </div>
-                  )}
-                  <div
-                    class={`pw-score-box ${isFinished ? "pw-score-box-result" : "pw-score-box-input"}`}
-                  >
-                    {s[0]}
+          {/* Score area */}
+          <div class="pw-match-score-area">
+            {showResult ? (
+              <>
+                {/* FT result */}
+                <div class="pw-ft-label">FT</div>
+                <div class="pw-ft-scores">
+                  <div class="pw-score-box pw-score-box-result">
+                    {fixture.home_goals}
                   </div>
                   <span class="pw-score-dash">-</span>
-                  <div
-                    class={`pw-score-box ${isFinished ? "pw-score-box-result" : "pw-score-box-input"}`}
-                  >
-                    {s[1]}
+                  <div class="pw-score-box pw-score-box-result">
+                    {fixture.away_goals}
                   </div>
-                  {predictable && !isLocked && (
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Prediction score pickers */}
+                <div class="pw-predict-row">
+                  {canPredict && !isLocked && (
                     <div class="pw-score-controls">
-                      <button class="pw-score-btn" onClick={() => adjust(f.id, 1, 1)}>+</button>
-                      <button class="pw-score-btn" onClick={() => adjust(f.id, 1, -1)}>−</button>
+                      <button
+                        class="pw-score-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAdjust(0, 1);
+                        }}
+                      >
+                        +
+                      </button>
+                      <button
+                        class="pw-score-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAdjust(0, -1);
+                        }}
+                      >
+                        −
+                      </button>
+                    </div>
+                  )}
+                  <div
+                    class={`pw-score-box ${isLocked ? "pw-score-box-locked" : "pw-score-box-input"}`}
+                  >
+                    {scores[0]}
+                  </div>
+                  <span class="pw-score-dash">vs</span>
+                  <div
+                    class={`pw-score-box ${isLocked ? "pw-score-box-locked" : "pw-score-box-input"}`}
+                  >
+                    {scores[1]}
+                  </div>
+                  {canPredict && !isLocked && (
+                    <div class="pw-score-controls">
+                      <button
+                        class="pw-score-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAdjust(1, 1);
+                        }}
+                      >
+                        +
+                      </button>
+                      <button
+                        class="pw-score-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAdjust(1, -1);
+                        }}
+                      >
+                        −
+                      </button>
                     </div>
                   )}
                 </div>
+              </>
+            )}
+          </div>
 
-                {isFinished && (
-                  <span class="pw-fixture-status pw-status-finished">FT</span>
-                )}
-                {isLive && (
-                  <span class="pw-fixture-status pw-status-live">LIVE</span>
-                )}
-                {predictable && !isLocked && (
-                  <button
-                    class="pw-lock-btn pw-lock-btn-active"
-                    onClick={() => setLocked((prev) => new Set([...prev, f.id]))}
-                  >
-                    Lock In
-                  </button>
-                )}
-                {predictable && isLocked && (
-                  <span class="pw-lock-btn pw-lock-btn-locked">✓ Locked</span>
-                )}
-                {!isFinished && !isLive && !predictable && (
-                  <span class="pw-lock-btn pw-lock-btn-disabled">🔒</span>
+          {/* Away team */}
+          <div class="pw-team">
+            {awayCrest && (
+              <img src={awayCrest} alt={fixture.away_team} class="pw-team-crest" />
+            )}
+            <span class="pw-team-name">{fixture.away_team}</span>
+          </div>
+        </div>
+
+        {/* Bottom row: kickoff + lock/status */}
+        <div class="pw-match-footer">
+          <span class="pw-kickoff">{formatKickoff(fixture.kickoff)}</span>
+
+          <div class="pw-match-actions">
+            {punditPicks.length > 0 && (
+              <span class="pw-ai-badge">
+                🤖 {punditPicks.length} AI picks {expanded ? "▾" : "▸"}
+              </span>
+            )}
+
+            {isFinished && (
+              <span class="pw-status-badge pw-status-finished">FT</span>
+            )}
+            {isLive && (
+              <span class="pw-status-badge pw-status-live">LIVE</span>
+            )}
+            {canPredict && !isLocked && (
+              <button
+                class="pw-lock-btn pw-lock-btn-active"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onLock();
+                }}
+              >
+                Lock In
+              </button>
+            )}
+            {canPredict && isLocked && (
+              <span class="pw-lock-btn pw-lock-btn-locked">✓ Locked</span>
+            )}
+            {!isFinished && !isLive && !canPredict && (
+              <span class="pw-lock-btn pw-lock-btn-disabled">🔒</span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Expanded: pundit predictions */}
+      {expanded && punditPicks.length > 0 && (
+        <div class="pw-pundits-panel">
+          {punditPicks.map((pp) => {
+            const info = PUNDIT_INFO[pp.pundit_id];
+            if (!info) return null;
+            return (
+              <div class="pw-pundit-card" key={pp.id}>
+                <div class="pw-pundit-top">
+                  <div class="pw-pundit-avatar" style={`background: ${info.color}20; border-color: ${info.color}40;`}>
+                    <span class="pw-pundit-emoji-lg">{info.emoji}</span>
+                  </div>
+                  <div class="pw-pundit-info">
+                    <div class="pw-pundit-name-row">
+                      <span class="pw-pundit-name" style={`color: ${info.color};`}>
+                        {info.name}
+                      </span>
+                    </div>
+                    <div class="pw-pundit-score-pill">
+                      {pp.home_score} - {pp.away_score}
+                    </div>
+                  </div>
+                </div>
+                {pp.reasoning && (
+                  <div class="pw-pundit-reasoning">"{pp.reasoning}"</div>
                 )}
               </div>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -187,67 +259,19 @@ function LeaderboardView({ entries }: { entries: LeaderboardEntry[] }) {
               i === 0
                 ? "pw-lb-rank-1"
                 : i === 1
-                ? "pw-lb-rank-2"
-                : i === 2
-                ? "pw-lb-rank-3"
-                : "pw-lb-rank-default";
+                  ? "pw-lb-rank-2"
+                  : i === 2
+                    ? "pw-lb-rank-3"
+                    : "pw-lb-rank-default";
             return (
               <div class="pw-lb-row" key={e.id}>
                 <div class={`pw-lb-rank ${rankClass}`}>{i + 1}</div>
-                <div class="pw-lb-name">
-                  {e.display_name || "Anonymous"}
-                </div>
+                <div class="pw-lb-name">{e.display_name || "Anonymous"}</div>
                 <div class="pw-lb-stats">
                   <div class="pw-lb-points">{e.total_points} pts</div>
                   <div class="pw-lb-detail">
                     {e.exact_scores} exact · {e.correct_results} correct
                   </div>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
-    </div>
-  );
-}
-
-// --- Pundits Tab ---
-function PunditsView({
-  pundits,
-  predictions,
-  fixtures,
-}: {
-  pundits: Pundit[];
-  predictions: (PunditPrediction & { fixture: Fixture })[];
-  fixtures: Fixture[];
-}) {
-  return (
-    <div>
-      <div class="pw-header">
-        <div class="pw-header-title">🤖 AI Predictions</div>
-      </div>
-      <div class="pw-body">
-        {pundits.length === 0 ? (
-          <div class="pw-loading">No pundits available</div>
-        ) : (
-          pundits.map((p) => {
-            const picks = predictions.filter((pr) => pr.pundit_id === p.id);
-            if (picks.length === 0) return null;
-            return (
-              <div class="pw-pundit-row" key={p.id}>
-                <div class="pw-pundit-header">
-                  <span class="pw-pundit-emoji">{p.emoji || "🤖"}</span>
-                  <span class="pw-pundit-name">{p.name}</span>
-                </div>
-                <div class="pw-pundit-picks">
-                  {picks.map((pk) => (
-                    <span class="pw-pundit-pick" key={pk.id}>
-                      {pk.fixture?.home_team?.slice(0, 3).toUpperCase()}{" "}
-                      {pk.home_score}-{pk.away_score}{" "}
-                      {pk.fixture?.away_team?.slice(0, 3).toUpperCase()}
-                    </span>
-                  ))}
                 </div>
               </div>
             );
@@ -264,58 +288,83 @@ export function Widget({ config }: { config: WidgetConfig }) {
   const [gw, setGW] = useState<number | null>(null);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
-  const [pundits, setPundits] = useState<Pundit[]>([]);
   const [punditPreds, setPunditPreds] = useState<
     (PunditPrediction & { fixture: Fixture })[]
   >([]);
   const [loading, setLoading] = useState(true);
+  const [scores, setScores] = useState<Record<number, [number, number]>>({});
+  const [locked, setLocked] = useState<Set<number>>(new Set());
 
   const showLeaderboard = config.showLeaderboard !== false;
   const showPundits = config.showPundits !== false;
 
-  // Load current GW on mount
   useEffect(() => {
     getCurrentGameweek().then((g) => setGW(g));
   }, []);
 
-  // Load data when GW changes
   useEffect(() => {
     if (gw == null) return;
     setLoading(true);
     Promise.all([
       getFixtures(gw),
       showLeaderboard ? getLeaderboard() : Promise.resolve([]),
-      showPundits ? getPundits() : Promise.resolve([]),
       showPundits ? getPunditPredictions(gw) : Promise.resolve([]),
-    ]).then(([fx, lb, pn, pp]) => {
+    ]).then(([fx, lb, pp]) => {
       setFixtures(fx);
       setLeaderboard(lb);
-      setPundits(pn);
       setPunditPreds(pp);
+
+      // Init scores
+      const init: Record<number, [number, number]> = {};
+      for (const f of fx) {
+        if (f.status === "finished" && f.home_goals != null) {
+          init[f.id] = [f.home_goals, f.away_goals!];
+        } else {
+          init[f.id] = [1, 1];
+        }
+      }
+      setScores(init);
+      setLocked(new Set());
       setLoading(false);
     });
   }, [gw, showLeaderboard, showPundits]);
+
+  const handleAdjust = useCallback(
+    (fid: number, side: 0 | 1, dir: 1 | -1) => {
+      setScores((prev) => {
+        const cur = prev[fid] || [1, 1];
+        const copy: [number, number] = [...cur];
+        copy[side] = Math.max(0, copy[side] + dir);
+        return { ...prev, [fid]: copy };
+      });
+    },
+    []
+  );
+
+  const handleLock = useCallback((fid: number) => {
+    setLocked((prev) => new Set([...prev, fid]));
+  }, []);
 
   const handleGWChange = useCallback((newGW: number) => {
     setGW(Math.max(1, Math.min(38, newGW)));
   }, []);
 
-  // Apply custom accent
   const style = config.accent
-    ? `--pw-accent: ${config.accent}; --pw-accent-light: ${config.accent}14;`
+    ? `--pw-accent: ${config.accent}; --pw-accent-dim: ${config.accent}15; --pw-accent-glow: ${config.accent}30;`
     : "";
 
   const availableTabs: { id: Tab; label: string }[] = [
-    { id: "predict", label: "Predict" },
+    { id: "predict", label: "⚽ Predict" },
   ];
-  if (showLeaderboard) availableTabs.push({ id: "leaderboard", label: "Leaderboard" });
-  if (showPundits) availableTabs.push({ id: "pundits", label: "AI Picks" });
+  if (showLeaderboard)
+    availableTabs.push({ id: "leaderboard", label: "🏆 Leaderboard" });
 
   return (
     <div class="pw-root" style={style}>
       <div class="pw-card">
+        {/* Tabs */}
         {availableTabs.length > 1 && (
-          <div style={{ padding: "12px 20px 0" }}>
+          <div class="pw-tabs-wrap">
             <div class="pw-tabs">
               {availableTabs.map((t) => (
                 <button
@@ -335,21 +384,69 @@ export function Widget({ config }: { config: WidgetConfig }) {
         ) : (
           <>
             {tab === "predict" && gw != null && (
-              <PredictView fixtures={fixtures} gw={gw} onGWChange={handleGWChange} />
+              <div>
+                {/* GW Header */}
+                <div class="pw-header">
+                  <div class="pw-header-title">
+                    <span class="pw-gw-title">Gameweek {gw}</span>
+                  </div>
+                  <div class="pw-gw-nav">
+                    <button
+                      class="pw-gw-btn"
+                      disabled={gw <= 1}
+                      onClick={() => handleGWChange(gw - 1)}
+                    >
+                      ‹
+                    </button>
+                    <span class="pw-gw-label">GW{gw}</span>
+                    <button
+                      class="pw-gw-btn"
+                      disabled={gw >= 38}
+                      onClick={() => handleGWChange(gw + 1)}
+                    >
+                      ›
+                    </button>
+                  </div>
+                </div>
+
+                {/* Match cards */}
+                <div class="pw-matches">
+                  {fixtures.length === 0 ? (
+                    <div class="pw-loading">No fixtures for this gameweek</div>
+                  ) : (
+                    fixtures.map((f) => (
+                      <MatchCard
+                        key={f.id}
+                        fixture={f}
+                        punditPicks={punditPreds.filter(
+                          (p) => p.fixture_id === f.id
+                        )}
+                        scores={scores[f.id] || [1, 1]}
+                        isLocked={locked.has(f.id)}
+                        onAdjust={(side, dir) => handleAdjust(f.id, side, dir)}
+                        onLock={() => handleLock(f.id)}
+                      />
+                    ))
+                  )}
+                </div>
+              </div>
             )}
-            {tab === "leaderboard" && <LeaderboardView entries={leaderboard} />}
-            {tab === "pundits" && (
-              <PunditsView
-                pundits={pundits}
-                predictions={punditPreds}
-                fixtures={fixtures}
-              />
+
+            {tab === "leaderboard" && (
+              <LeaderboardView entries={leaderboard} />
             )}
           </>
         )}
 
         <div class="pw-footer">
-          Powered by <a href="https://predicts-app.vercel.app" target="_blank" rel="noopener">Predicts</a>
+          Powered by{" "}
+          <a
+            href="https://predicts-app.vercel.app"
+            target="_blank"
+            rel="noopener"
+          >
+            Predicts
+          </a>
         </div>
       </div>
     </div>

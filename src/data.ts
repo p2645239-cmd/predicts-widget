@@ -1,0 +1,30 @@
+export const TEAM_CRESTS: Record<string, string> = {
+  "Arsenal": "https://crests.football-data.org/57.png",
+  "Aston Villa": "https://crests.football-data.org/58.png",
+  "Bournemouth": "https://crests.football-data.org/1044.png",
+  "Brentford": "https://crests.football-data.org/402.png",
+  "Brighton": "https://crests.football-data.org/397.png",
+  "Burnley": "https://crests.football-data.org/328.png",
+  "Chelsea": "https://crests.football-data.org/61.png",
+  "Crystal Palace": "https://crests.football-data.org/354.png",
+  "Everton": "https://crests.football-data.org/62.png",
+  "Fulham": "https://crests.football-data.org/63.png",
+  "Leeds": "https://crests.football-data.org/341.png",
+  "Liverpool": "https://crests.football-data.org/64.png",
+  "Man City": "https://crests.football-data.org/65.png",
+  "Man United": "https://crests.football-data.org/66.png",
+  "Newcastle": "https://crests.football-data.org/67.png",
+  "Nott'm Forest": "https://crests.football-data.org/351.png",
+  "Sunderland": "https://crests.football-data.org/71.png",
+  "Tottenham": "https://crests.football-data.org/73.png",
+  "West Ham": "https://crests.football-data.org/563.png",
+  "Wolves": "https://crests.football-data.org/76.png",
+};
+
+export const PUNDIT_INFO: Record<string, { name: string; emoji: string; color: string }> = {
+  "big-dunc": { name: "Big Dunc", emoji: "🦁", color: "#60A5FA" },
+  "el-profesor": { name: "El Profesor", emoji: "🎩", color: "#F59E0B" },
+  "thierry": { name: "Thierry", emoji: "🔥", color: "#F87171" },
+  "toni": { name: "Toni", emoji: "🎰", color: "#34D399" },
+  "super-pundit": { name: "Super Pundit", emoji: "🧠", color: "#A78BFA" },
+};
